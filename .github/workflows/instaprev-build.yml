@@ -106,7 +106,7 @@ jobs:
           ls -l "$DYLIB"
           for spec in "418:/tmp/ig418.ipa" "458:/tmp/ig458.ipa"; do
             V=${spec%%:*}; IN=${spec#*:}
-            cyan -i "$IN" -o "/tmp/out/Instagram_${V}_InstaPrev_1.2.0_noext.ipa" -f "$DYLIB" -f fixsrc/IGSideloadFix.dylib -u -w -e -c 6 --overwrite
+            cyan -i "$IN" -o "/tmp/out/Instagram_${V}_InstaPrev_1.2.0_noext.ipa" -f "$DYLIB" fixsrc/IGSideloadFix.dylib -u -w -e -c 6 --overwrite
             unzip -l "/tmp/out/Instagram_${V}_InstaPrev_1.2.0_noext.ipa" | grep -E "Frameworks/(InstaPrev.dylib|IGSideloadFix.dylib|CydiaSubstrate.framework/CydiaSubstrate)$"
           done
           ls -lh /tmp/out
