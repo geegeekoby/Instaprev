@@ -1,0 +1,127 @@
+name: InstaPrev 1.2.0 (Add to group) build
+
+# This public repo holds only this workflow. The InstaPrev tweak source, IGSideloadFix,
+# and the decrypted Instagram IPAs stay in the private geegeekoby/grok-export repo
+# (branch instaprev-1.2.0-add-to-group). Secret INSTAPREV_SOURCE_TOKEN reads that private repo.
+# Build outputs go to a draft release on the private repo, not here.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+env:
+  SOURCE_REPO: geegeekoby/grok-export
+  SOURCE_REF: instaprev-1.2.0-add-to-group
+
+jobs:
+  build:
+    runs-on: macos-26
+    steps:
+      - name: Check source access
+        env:
+          SRC_TOKEN: ${{ secrets.INSTAPREV_SOURCE_TOKEN }}
+        run: |
+          if [ -z "$SRC_TOKEN" ]; then
+            echo "::error::Secret INSTAPREV_SOURCE_TOKEN is not set."
+            exit 1
+          fi
+
+      - name: Fetch private source
+        env:
+          SRC_TOKEN: ${{ secrets.INSTAPREV_SOURCE_TOKEN }}
+        run: |
+          set -euo pipefail
+          AUTH="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$SRC_TOKEN" | base64 | tr -d '\n')"
+          git -c http.extraheader="$AUTH" clone --depth=1 --branch "$SOURCE_REF" --filter=blob:none --sparse \
+            "https://github.com/${SOURCE_REPO}.git" /tmp/src
+          git -C /tmp/src config http.extraheader "$AUTH"
+          git -C /tmp/src sparse-checkout set workspace/tweak-review/clean workspace/ig-ipa
+          mkdir -p "$GITHUB_WORKSPACE/src"
+          cp -R /tmp/src/workspace/tweak-review/clean "$GITHUB_WORKSPACE/src/tweak"
+          mkdir -p "$GITHUB_WORKSPACE/src/ig-ipa"
+          cp -R /tmp/src/workspace/ig-ipa/. "$GITHUB_WORKSPACE/src/ig-ipa/"
+          rm -rf /tmp/src
+          grep -E '^Version:' "$GITHUB_WORKSPACE/src/tweak/control"
+          ls "$GITHUB_WORKSPACE/src/tweak"
+
+      - name: Install tools
+        env:
+          THEOS: ${{ github.workspace }}/theos
+        run: |
+          brew install dpkg ldid
+          git clone --depth=1 --recursive https://github.com/theos/theos.git "$THEOS"
+          echo "THEOS=$THEOS" >> "$GITHUB_ENV"
+          python3 -m venv "$GITHUB_WORKSPACE/cyan-venv"
+          "$GITHUB_WORKSPACE/cyan-venv/bin/pip" install --quiet "https://github.com/asdfzxcvbn/pyzule-rw/archive/main.zip"
+          echo "$GITHUB_WORKSPACE/cyan-venv/bin" >> "$GITHUB_PATH"
+
+      - name: Build InstaPrev .deb
+        working-directory: src/tweak
+        run: |
+          set -o pipefail
+          rm -rf packages .theos
+          if ! bash ./package.sh > build.log 2>&1; then echo "::error::package.sh failed"; fi
+          if grep -qE "error:" build.log; then
+            echo "::error::compiler errors"
+            grep -E "(error|warning):" build.log | sed -E 's/^[^:]*:[0-9]+:[0-9]+: */ /' | head -60
+            exit 1
+          fi
+          grep -E "warning:" build.log | sed -E 's/^[^:]*:[0-9]+:[0-9]+: */ /' | sort | uniq -c | head -30 || true
+          ls -lh packages
+          dpkg-deb -f packages/*.deb Version
+
+      - name: Build IGSideloadFix dylib
+        working-directory: src/ig-ipa/fixsrc
+        run: |
+          set -euo pipefail
+          SDK=$(ls -d "$THEOS"/sdks/iPhoneOS*.sdk | sort -V | tail -1)
+          if ! xcrun -sdk iphoneos clang -arch arm64 -dynamiclib -fobjc-arc -miphoneos-version-min=14.0 -isysroot "$SDK" \
+            -framework Foundation -framework Security -install_name @rpath/IGSideloadFix.dylib \
+            -o IGSideloadFix.dylib IGSideloadFix.m > fix.log 2>&1; then
+            echo "::error::IGSideloadFix build failed"; grep -E "(error|warning):" fix.log | sed -E 's/^[^:]*:[0-9]+:[0-9]+: */ /' | head -30; exit 1
+          fi
+          ldid -S IGSideloadFix.dylib
+          ls -l IGSideloadFix.dylib
+
+      - name: Reassemble Instagram IPAs
+        working-directory: src/ig-ipa
+        run: |
+          set -euo pipefail
+          cat src/ig418.2.0.ipa.gitpart-* > /tmp/ig418.ipa
+          cat src/user_ig.ipa.gitpart-* > /tmp/ig458.ipa
+          ls -lh /tmp/ig418.ipa /tmp/ig458.ipa
+          unzip -p /tmp/ig458.ipa Payload/Instagram.app/Info.plist > /tmp/i458.plist
+          python3 -c "import plistlib;print('458 base version', plistlib.load(open('/tmp/i458.plist','rb')).get('CFBundleShortVersionString'))"
+
+      - name: Inject into Instagram 418 and 458
+        working-directory: src/ig-ipa
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/out
+          DYLIB=$(ls "$GITHUB_WORKSPACE"/src/tweak/.theos/obj/*/InstaPrev.dylib | head -1)
+          ls -l "$DYLIB"
+          for spec in "418:/tmp/ig418.ipa" "458:/tmp/ig458.ipa"; do
+            V=${spec%%:*}; IN=${spec#*:}
+            cyan -i "$IN" -o "/tmp/out/Instagram_${V}_InstaPrev_1.2.0_noext.ipa" -f "$DYLIB" -f fixsrc/IGSideloadFix.dylib -u -w -e -c 6 --overwrite
+            unzip -l "/tmp/out/Instagram_${V}_InstaPrev_1.2.0_noext.ipa" | grep -E "Frameworks/(InstaPrev.dylib|IGSideloadFix.dylib|CydiaSubstrate.framework/CydiaSubstrate)$"
+          done
+          ls -lh /tmp/out
+
+      - name: Upload outputs to private grok-export release
+        env:
+          GH_TOKEN: ${{ secrets.INSTAPREV_SOURCE_TOKEN }}
+        run: |
+          set -euo pipefail
+          TAG=instaprev-1.2.0-build
+          if ! gh release view "$TAG" -R "$SOURCE_REPO" >/dev/null 2>&1; then
+            gh release create "$TAG" -R "$SOURCE_REPO" --draft --title "InstaPrev 1.2.0 (Add to group) build" --notes "Built by geegeekoby/Instaprev Actions. Private outputs."
+          fi
+          cp src/ig-ipa/fixsrc/IGSideloadFix.dylib /tmp/out/
+          shopt -s nullglob
+          files=(src/tweak/packages/*.deb src/tweak/.theos/obj/*/InstaPrev.dylib /tmp/out/*)
+          gh release upload "$TAG" -R "$SOURCE_REPO" "${files[@]}" --clobber
+          gh release view "$TAG" -R "$SOURCE_REPO" --json assets --jq '.assets[] | "\(.name) \(.size)"'
