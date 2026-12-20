@@ -1,4 +1,4 @@
-name: InstaPrev 1.2.0 (Add to group) build
+name: InstaPrev 1.2.1 (Add to group header button) build
 
 # This public repo holds only this workflow. The InstaPrev tweak source, IGSideloadFix,
 # and the decrypted Instagram IPAs stay in the private geegeekoby/grok-export repo
@@ -106,8 +106,18 @@ jobs:
           ls -l "$DYLIB"
           for spec in "418:/tmp/ig418.ipa" "458:/tmp/ig458.ipa"; do
             V=${spec%%:*}; IN=${spec#*:}
-            cyan -i "$IN" -o "/tmp/out/Instagram_${V}_InstaPrev_1.2.0_noext.ipa" -f "$DYLIB" fixsrc/IGSideloadFix.dylib -u -w -e -c 6 --overwrite
-            unzip -l "/tmp/out/Instagram_${V}_InstaPrev_1.2.0_noext.ipa" | grep -E "Frameworks/(InstaPrev.dylib|IGSideloadFix.dylib|CydiaSubstrate.framework/CydiaSubstrate)$"
+            cyan -i "$IN" -o "/tmp/out/Instagram_${V}_InstaPrev_1.2.1_noext.ipa" -f "$DYLIB" fixsrc/IGSideloadFix.dylib -u -w -e -c 6 --overwrite
+            unzip -l "/tmp/out/Instagram_${V}_InstaPrev_1.2.1_noext.ipa" | grep -E "Frameworks/(InstaPrev.dylib|IGSideloadFix.dylib|CydiaSubstrate.framework/CydiaSubstrate)$"
+            OUT="/tmp/out/Instagram_${V}_InstaPrev_1.2.1_noext.ipa"
+            for lib in InstaPrev.dylib IGSideloadFix.dylib CydiaSubstrate.framework/CydiaSubstrate; do
+              unzip -l "$OUT" | grep "Payload/Instagram.app/Frameworks/$lib$" || { echo "::error::Instagram $V: Frameworks/$lib missing from IPA"; exit 1; }
+            done
+            rm -rf /tmp/chk && mkdir -p /tmp/chk && unzip -q "$OUT" Payload/Instagram.app/Instagram -d /tmp/chk
+            otool -L /tmp/chk/Payload/Instagram.app/Instagram | grep -E 'InstaPrev|IGSideloadFix'
+            for lib in InstaPrev.dylib IGSideloadFix.dylib; do
+              otool -L /tmp/chk/Payload/Instagram.app/Instagram | grep "@rpath/$lib" || { echo "::error::Instagram $V: main binary does not load $lib"; exit 1; }
+            done
+            echo "Instagram $V: InstaPrev.dylib and IGSideloadFix.dylib present and loaded"
           done
           ls -lh /tmp/out
 
@@ -116,9 +126,9 @@ jobs:
           GH_TOKEN: ${{ secrets.INSTAPREV_SOURCE_TOKEN }}
         run: |
           set -euo pipefail
-          TAG=instaprev-1.2.0-build
+          TAG=instaprev-1.2.1-build
           if ! gh release view "$TAG" -R "$SOURCE_REPO" >/dev/null 2>&1; then
-            gh release create "$TAG" -R "$SOURCE_REPO" --draft --title "InstaPrev 1.2.0 (Add to group) build" --notes "Built by geegeekoby/Instaprev Actions. Private outputs."
+            gh release create "$TAG" -R "$SOURCE_REPO" --draft --title "InstaPrev 1.2.1 (Add to group header button) build" --notes "Built by geegeekoby/Instaprev Actions. Private outputs."
           fi
           cp src/ig-ipa/fixsrc/IGSideloadFix.dylib /tmp/out/
           shopt -s nullglob
