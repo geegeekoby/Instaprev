@@ -78,7 +78,7 @@ jobs:
         working-directory: src/ig-ipa/fixsrc
         run: |
           set -euo pipefail
-          SDK=$(ls -d "$THEOS"/sdks/iPhoneOS*.sdk | sort -V | tail -1)
+          SDK=$(xcrun --sdk iphoneos --show-sdk-path)
           if ! xcrun -sdk iphoneos clang -arch arm64 -dynamiclib -fobjc-arc -miphoneos-version-min=14.0 -isysroot "$SDK" \
             -framework Foundation -framework Security -install_name @rpath/IGSideloadFix.dylib \
             -o IGSideloadFix.dylib IGSideloadFix.m > fix.log 2>&1; then
