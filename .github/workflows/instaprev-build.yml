@@ -1,4 +1,4 @@
-name: InstaPrev 1.2.10 (background add, Dynamic Island progress) build
+name: InstaPrev 1.2.11 (5 s between adds, oil-slick button) build
 
 # This public repo holds only this workflow. The InstaPrev tweak source, IGSideloadFix,
 # and the decrypted Instagram IPAs stay in the private geegeekoby/grok-export repo
@@ -106,9 +106,9 @@ jobs:
           ls -l "$DYLIB"
           for spec in "418:/tmp/ig418.ipa"; do
             V=${spec%%:*}; IN=${spec#*:}
-            cyan -i "$IN" -o "/tmp/out/Instagram_${V}_InstaPrev_1.2.10_noext.ipa" -f "$DYLIB" fixsrc/IGSideloadFix.dylib -u -w -e -c 6 --overwrite
-            unzip -l "/tmp/out/Instagram_${V}_InstaPrev_1.2.10_noext.ipa" | grep -E "Frameworks/(InstaPrev.dylib|IGSideloadFix.dylib|CydiaSubstrate.framework/CydiaSubstrate)$"
-            OUT="/tmp/out/Instagram_${V}_InstaPrev_1.2.10_noext.ipa"
+            cyan -i "$IN" -o "/tmp/out/Instagram_${V}_InstaPrev_1.2.11_noext.ipa" -f "$DYLIB" fixsrc/IGSideloadFix.dylib -u -w -e -c 6 --overwrite
+            unzip -l "/tmp/out/Instagram_${V}_InstaPrev_1.2.11_noext.ipa" | grep -E "Frameworks/(InstaPrev.dylib|IGSideloadFix.dylib|CydiaSubstrate.framework/CydiaSubstrate)$"
+            OUT="/tmp/out/Instagram_${V}_InstaPrev_1.2.11_noext.ipa"
             for lib in InstaPrev.dylib IGSideloadFix.dylib CydiaSubstrate.framework/CydiaSubstrate; do
               unzip -l "$OUT" | grep "Payload/Instagram.app/Frameworks/$lib$" || { echo "::error::Instagram $V: Frameworks/$lib missing from IPA"; exit 1; }
             done
@@ -126,9 +126,9 @@ jobs:
           GH_TOKEN: ${{ secrets.INSTAPREV_SOURCE_TOKEN }}
         run: |
           set -euo pipefail
-          TAG=instaprev-1.2.10-build
+          TAG=instaprev-1.2.11-build
           if ! gh release view "$TAG" -R "$SOURCE_REPO" >/dev/null 2>&1; then
-            gh release create "$TAG" -R "$SOURCE_REPO" --title "InstaPrev 1.2.10 (background add, Dynamic Island progress) build" --notes "Built by geegeekoby/Instaprev Actions. Private outputs."
+            gh release create "$TAG" -R "$SOURCE_REPO" --title "InstaPrev 1.2.11 (5 s between adds, oil-slick button) build" --notes "Built by geegeekoby/Instaprev Actions. Private outputs."
           fi
           cp src/ig-ipa/fixsrc/IGSideloadFix.dylib /tmp/out/
           # Only Instagram 418 is built for 1.2.3.
