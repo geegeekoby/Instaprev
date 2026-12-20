@@ -15,7 +15,7 @@ permissions:
 
 env:
   SOURCE_REPO: geegeekoby/grok-export
-  SOURCE_REF: instaprev-1.2.12-group-situations
+  SOURCE_REF: instaprev-1.2.0-add-to-group
 
 jobs:
   build:
