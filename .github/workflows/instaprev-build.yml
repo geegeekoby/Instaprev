@@ -163,60 +163,53 @@ jobs:
           cp /tmp/la_build/LiveActivityBridge.framework/LiveActivityBridge "$APP/Frameworks/LiveActivityBridge.framework/LiveActivityBridge"
           cp /tmp/la_build/BatchProgressWidget.appex/BatchProgressWidget "$APP/PlugIns/BatchProgressWidget.appex/BatchProgressWidget"
 
-          python3 - "$APP" <<'PYEOF'
-import plistlib, os, sys
-app_dir = sys.argv[1]
-info_path = os.path.join(app_dir, "Info.plist")
-with open(info_path, "rb") as f:
-    info = plistlib.load(f)
-
-main_bid = info["CFBundleIdentifier"]
-short_ver = info.get("CFBundleShortVersionString", "1.0")
-bundle_ver = info.get("CFBundleVersion", "1")
-print(f"Main app: bundle_id={main_bid} short={short_ver} ver={bundle_ver}")
-
-# Enable Live Activities on main app
-info["NSSupportsLiveActivities"] = True
-with open(info_path, "wb") as f:
-    plistlib.dump(info, f, fmt=plistlib.FMT_BINARY)
-
-# Framework Info.plist
-fw_plist = {
-    "CFBundleDevelopmentRegion": "en",
-    "CFBundleExecutable": "LiveActivityBridge",
-    "CFBundleIdentifier": f"{main_bid}.LiveActivityBridge",
-    "CFBundleInfoDictionaryVersion": "6.0",
-    "CFBundleName": "LiveActivityBridge",
-    "CFBundlePackageType": "FMWK",
-    "CFBundleShortVersionString": short_ver,
-    "CFBundleVersion": bundle_ver,
-    "MinimumOSVersion": "16.2",
-    "CFBundleSupportedPlatforms": ["iPhoneOS"],
-}
-with open(os.path.join(app_dir, "Frameworks/LiveActivityBridge.framework/Info.plist"), "wb") as f:
-    plistlib.dump(fw_plist, f, fmt=plistlib.FMT_BINARY)
-
-# WidgetKit Extension Info.plist
-appex_plist = {
-    "CFBundleDevelopmentRegion": "en",
-    "CFBundleDisplayName": "BatchProgressWidget",
-    "CFBundleExecutable": "BatchProgressWidget",
-    "CFBundleIdentifier": f"{main_bid}.BatchProgressWidget",
-    "CFBundleInfoDictionaryVersion": "6.0",
-    "CFBundleName": "BatchProgressWidget",
-    "CFBundlePackageType": "XPC!",
-    "CFBundleShortVersionString": short_ver,
-    "CFBundleVersion": bundle_ver,
-    "MinimumOSVersion": "16.2",
-    "CFBundleSupportedPlatforms": ["iPhoneOS"],
-    "NSExtension": {
-        "NSExtensionPointIdentifier": "com.apple.widgetkit-extension",
-    },
-}
-with open(os.path.join(app_dir, "PlugIns/BatchProgressWidget.appex/Info.plist"), "wb") as f:
-    plistlib.dump(appex_plist, f, fmt=plistlib.FMT_BINARY)
-print("Wrote NSSupportsLiveActivities=True, framework Info.plist, and appex Info.plist")
-PYEOF
+          python3 -c 'import textwrap; exec(textwrap.dedent("""
+          import plistlib, os, sys
+          app_dir = sys.argv[1]
+          info_path = os.path.join(app_dir, "Info.plist")
+          with open(info_path, "rb") as f:
+              info = plistlib.load(f)
+          main_bid = info["CFBundleIdentifier"]
+          short_ver = info.get("CFBundleShortVersionString", "1.0")
+          bundle_ver = info.get("CFBundleVersion", "1")
+          print(f"Main app: bundle_id={main_bid} short={short_ver} ver={bundle_ver}")
+          info["NSSupportsLiveActivities"] = True
+          with open(info_path, "wb") as f:
+              plistlib.dump(info, f, fmt=plistlib.FMT_BINARY)
+          fw_plist = {
+              "CFBundleDevelopmentRegion": "en",
+              "CFBundleExecutable": "LiveActivityBridge",
+              "CFBundleIdentifier": f"{main_bid}.LiveActivityBridge",
+              "CFBundleInfoDictionaryVersion": "6.0",
+              "CFBundleName": "LiveActivityBridge",
+              "CFBundlePackageType": "FMWK",
+              "CFBundleShortVersionString": short_ver,
+              "CFBundleVersion": bundle_ver,
+              "MinimumOSVersion": "16.2",
+              "CFBundleSupportedPlatforms": ["iPhoneOS"],
+          }
+          with open(os.path.join(app_dir, "Frameworks/LiveActivityBridge.framework/Info.plist"), "wb") as f:
+              plistlib.dump(fw_plist, f, fmt=plistlib.FMT_BINARY)
+          appex_plist = {
+              "CFBundleDevelopmentRegion": "en",
+              "CFBundleDisplayName": "BatchProgressWidget",
+              "CFBundleExecutable": "BatchProgressWidget",
+              "CFBundleIdentifier": f"{main_bid}.BatchProgressWidget",
+              "CFBundleInfoDictionaryVersion": "6.0",
+              "CFBundleName": "BatchProgressWidget",
+              "CFBundlePackageType": "XPC!",
+              "CFBundleShortVersionString": short_ver,
+              "CFBundleVersion": bundle_ver,
+              "MinimumOSVersion": "16.2",
+              "CFBundleSupportedPlatforms": ["iPhoneOS"],
+              "NSExtension": {
+                  "NSExtensionPointIdentifier": "com.apple.widgetkit-extension",
+              },
+          }
+          with open(os.path.join(app_dir, "PlugIns/BatchProgressWidget.appex/Info.plist"), "wb") as f:
+              plistlib.dump(appex_plist, f, fmt=plistlib.FMT_BINARY)
+          print("Wrote NSSupportsLiveActivities=True, framework Info.plist, and appex Info.plist")
+          """))' "$APP"
 
           # Ad-hoc sign newly bundled binaries after plist write
           ldid -S "$APP/Frameworks/LiveActivityBridge.framework/LiveActivityBridge"
@@ -253,17 +246,17 @@ PYEOF
             otool -L /tmp/chk/Payload/Instagram.app/Instagram | grep "@rpath/$lib" || { echo "::error::Instagram main binary does not load $lib"; exit 1; }
           done
           otool -L /tmp/chk/Payload/Instagram.app/PlugIns/BatchProgressWidget.appex/BatchProgressWidget | grep -F "@rpath/LiveActivityBridge.framework/LiveActivityBridge"
-          python3 - <<'PYEOF'
-import plistlib
-main_info = plistlib.load(open("/tmp/chk/Payload/Instagram.app/Info.plist", "rb"))
-ext_info = plistlib.load(open("/tmp/chk/Payload/Instagram.app/PlugIns/BatchProgressWidget.appex/Info.plist", "rb"))
-assert main_info.get("NSSupportsLiveActivities") is True, "NSSupportsLiveActivities not True"
-assert ext_info["CFBundleIdentifier"] == main_info["CFBundleIdentifier"] + ".BatchProgressWidget"
-assert ext_info["CFBundleVersion"] == main_info["CFBundleVersion"]
-assert ext_info["CFBundleShortVersionString"] == main_info["CFBundleShortVersionString"]
-assert ext_info["NSExtension"]["NSExtensionPointIdentifier"] == "com.apple.widgetkit-extension"
-print("All Info.plist assertions passed!")
-PYEOF
+          python3 -c 'import textwrap; exec(textwrap.dedent("""
+          import plistlib
+          main_info = plistlib.load(open("/tmp/chk/Payload/Instagram.app/Info.plist", "rb"))
+          ext_info = plistlib.load(open("/tmp/chk/Payload/Instagram.app/PlugIns/BatchProgressWidget.appex/Info.plist", "rb"))
+          assert main_info.get("NSSupportsLiveActivities") is True, "NSSupportsLiveActivities not True"
+          assert ext_info["CFBundleIdentifier"] == main_info["CFBundleIdentifier"] + ".BatchProgressWidget"
+          assert ext_info["CFBundleVersion"] == main_info["CFBundleVersion"]
+          assert ext_info["CFBundleShortVersionString"] == main_info["CFBundleShortVersionString"]
+          assert ext_info["NSExtension"]["NSExtensionPointIdentifier"] == "com.apple.widgetkit-extension"
+          print("All Info.plist assertions passed!")
+          """))'
 
       - name: Upload outputs to private grok-export release
         env:
