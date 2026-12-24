@@ -46,14 +46,13 @@ jobs:
           cp -R /tmp/src/workspace/ig-ipa/. "$GITHUB_WORKSPACE/src/ig-ipa/"
           rm -rf /tmp/src
           grep -E '^Version:' "$GITHUB_WORKSPACE/src/tweak/control"
-          ls "$GITHUB_WORKSPACE/src/tweak"
-          ls "$GITHUB_WORKSPACE/src/tweak/live-activity"
+          ls -la "$GITHUB_WORKSPACE/src/tweak/live-activity"
 
       - name: Install tools
         env:
           THEOS: ${{ github.workspace }}/theos
         run: |
-          brew install dpkg ldid
+          HOMEBREW_NO_AUTO_UPDATE=1 brew install dpkg ldid xcodegen
           git clone --depth=1 --recursive https://github.com/theos/theos.git "$THEOS"
           echo "THEOS=$THEOS" >> "$GITHUB_ENV"
           python3 -m venv "$GITHUB_WORKSPACE/cyan-venv"
@@ -88,54 +87,21 @@ jobs:
           ldid -S IGSideloadFix.dylib
           ls -l IGSideloadFix.dylib
 
-      - name: Build LiveActivityBridge.framework & BatchProgressWidget.appex
-        working-directory: src/tweak/live-activity
-        run: |
-          set -euo pipefail
-          SDK=$(xcrun --sdk iphoneos --show-sdk-path)
-          BUILD=/tmp/la_build
-          rm -rf "$BUILD"
-          FW_DIR="$BUILD/LiveActivityBridge.framework"
-          MOD_DIR="$BUILD/modules"
-          APPEX_DIR="$BUILD/BatchProgressWidget.appex"
-          mkdir -p "$FW_DIR" "$MOD_DIR" "$APPEX_DIR"
-
-          echo "=== Compiling LiveActivityBridge.framework ==="
-          xcrun -sdk iphoneos swiftc \
-            -sdk "$SDK" -target arm64-apple-ios16.2 -swift-version 5 -O \
-            -parse-as-library -application-extension \
-            -emit-library -emit-module -emit-module-path "$MOD_DIR/LiveActivityBridge.swiftmodule" \
-            -module-name LiveActivityBridge \
-            -Xlinker -install_name -Xlinker @rpath/LiveActivityBridge.framework/LiveActivityBridge \
-            -framework Foundation -framework ActivityKit \
-            LiveActivityBridge.swift \
-            -o "$FW_DIR/LiveActivityBridge"
-          ldid -S "$FW_DIR/LiveActivityBridge"
-          file "$FW_DIR/LiveActivityBridge"
-          nm -gU "$FW_DIR/LiveActivityBridge" | grep -E 'IG(Start|Update|End)LiveActivity'
-
-          echo "=== Compiling BatchProgressWidget.appex ==="
-          xcrun -sdk iphoneos swiftc \
-            -sdk "$SDK" -target arm64-apple-ios16.2 -swift-version 5 -O \
-            -parse-as-library -application-extension \
-            -I "$MOD_DIR" -F "$BUILD" \
-            -framework LiveActivityBridge \
-            -framework WidgetKit -framework SwiftUI -framework ActivityKit -framework Foundation \
-            -Xlinker -rpath -Xlinker @executable_path/Frameworks \
-            -Xlinker -rpath -Xlinker @executable_path/../../Frameworks \
-            BatchProgressWidget.swift \
-            -o "$APPEX_DIR/BatchProgressWidget"
-          ldid -S "$APPEX_DIR/BatchProgressWidget"
-          file "$APPEX_DIR/BatchProgressWidget"
-          otool -L "$APPEX_DIR/BatchProgressWidget"
-          otool -L "$APPEX_DIR/BatchProgressWidget" | grep -F "@rpath/LiveActivityBridge.framework/LiveActivityBridge"
-
-      - name: Reassemble Instagram IPAs
+      - name: Reassemble Instagram 418 IPA & read bundle metadata
         working-directory: src/ig-ipa
         run: |
           set -euo pipefail
           cat src/ig418.2.0.ipa.gitpart-* > /tmp/ig418.ipa
           ls -lh /tmp/ig418.ipa
+          unzip -p /tmp/ig418.ipa Payload/Instagram.app/Info.plist > /tmp/ig418_info.plist
+          python3 -c 'import plistlib; d=plistlib.load(open("/tmp/ig418_info.plist","rb")); print("IG_BID="+d["CFBundleIdentifier"]); print("IG_SHORT="+d["CFBundleShortVersionString"]); print("IG_VER="+d["CFBundleVersion"])' >> "$GITHUB_ENV"
+          python3 -c 'import plistlib; d=plistlib.load(open("/tmp/ig418_info.plist","rb")); print("Instagram 418:", d["CFBundleIdentifier"], d["CFBundleShortVersionString"], d["CFBundleVersion"])'
+
+      - name: Build LiveActivityBridge.framework & BatchProgressWidget.appex via xcodebuild
+        working-directory: src/tweak/live-activity
+        run: |
+          set -euo pipefail
+          bash ./build_live_activity.sh /tmp/la_build "$IG_BID" "$IG_SHORT" "$IG_VER"
 
       - name: Inject into Instagram 418 and bundle Live Activity
         working-directory: src/ig-ipa
@@ -153,74 +119,25 @@ jobs:
           # and inject InstaPrev.dylib + IGSideloadFix.dylib + CydiaSubstrate.framework.
           cyan -i "$IN" -o "$CYAN_IPA" -f "$DYLIB" fixsrc/IGSideloadFix.dylib -u -w -e -c 6 --overwrite
 
-          # Unpack, enable NSSupportsLiveActivities, and bundle LiveActivityBridge.framework + BatchProgressWidget.appex
+          # Unpack, enable NSSupportsLiveActivities, and copy xcodebuild LiveActivityBridge.framework + BatchProgressWidget.appex
           rm -rf /tmp/ipa_stage
           mkdir -p /tmp/ipa_stage
           unzip -q "$CYAN_IPA" -d /tmp/ipa_stage
 
           APP="/tmp/ipa_stage/Payload/Instagram.app"
-          mkdir -p "$APP/Frameworks/LiveActivityBridge.framework" "$APP/PlugIns/BatchProgressWidget.appex"
-          cp /tmp/la_build/LiveActivityBridge.framework/LiveActivityBridge "$APP/Frameworks/LiveActivityBridge.framework/LiveActivityBridge"
-          cp /tmp/la_build/BatchProgressWidget.appex/BatchProgressWidget "$APP/PlugIns/BatchProgressWidget.appex/BatchProgressWidget"
+          mkdir -p "$APP/Frameworks" "$APP/PlugIns"
+          rm -rf "$APP/Frameworks/LiveActivityBridge.framework" "$APP/PlugIns/BatchProgressWidget.appex"
+          cp -R /tmp/la_build/LiveActivityBridge.framework "$APP/Frameworks/LiveActivityBridge.framework"
+          cp -R /tmp/la_build/BatchProgressWidget.appex "$APP/PlugIns/BatchProgressWidget.appex"
 
-          python3 -c 'import textwrap; exec(textwrap.dedent("""
-          import plistlib, os, sys
-          app_dir = sys.argv[1]
-          info_path = os.path.join(app_dir, "Info.plist")
-          with open(info_path, "rb") as f:
-              info = plistlib.load(f)
-          main_bid = info["CFBundleIdentifier"]
-          short_ver = info.get("CFBundleShortVersionString", "1.0")
-          bundle_ver = info.get("CFBundleVersion", "1")
-          print(f"Main app: bundle_id={main_bid} short={short_ver} ver={bundle_ver}")
-          info["NSSupportsLiveActivities"] = True
-          with open(info_path, "wb") as f:
-              plistlib.dump(info, f, fmt=plistlib.FMT_BINARY)
-          fw_plist = {
-              "CFBundleDevelopmentRegion": "en",
-              "CFBundleExecutable": "LiveActivityBridge",
-              "CFBundleIdentifier": f"{main_bid}.LiveActivityBridge",
-              "CFBundleInfoDictionaryVersion": "6.0",
-              "CFBundleName": "LiveActivityBridge",
-              "CFBundlePackageType": "FMWK",
-              "CFBundleShortVersionString": short_ver,
-              "CFBundleVersion": bundle_ver,
-              "MinimumOSVersion": "16.2",
-              "CFBundleSupportedPlatforms": ["iPhoneOS"],
-          }
-          with open(os.path.join(app_dir, "Frameworks/LiveActivityBridge.framework/Info.plist"), "wb") as f:
-              plistlib.dump(fw_plist, f, fmt=plistlib.FMT_BINARY)
-          appex_plist = {
-              "CFBundleDevelopmentRegion": "en",
-              "CFBundleDisplayName": "BatchProgressWidget",
-              "CFBundleExecutable": "BatchProgressWidget",
-              "CFBundleIdentifier": f"{main_bid}.BatchProgressWidget",
-              "CFBundleInfoDictionaryVersion": "6.0",
-              "CFBundleName": "BatchProgressWidget",
-              "CFBundlePackageType": "XPC!",
-              "CFBundleShortVersionString": short_ver,
-              "CFBundleVersion": bundle_ver,
-              "MinimumOSVersion": "16.2",
-              "CFBundleSupportedPlatforms": ["iPhoneOS"],
-              "NSExtension": {
-                  "NSExtensionPointIdentifier": "com.apple.widgetkit-extension",
-              },
-          }
-          with open(os.path.join(app_dir, "PlugIns/BatchProgressWidget.appex/Info.plist"), "wb") as f:
-              plistlib.dump(appex_plist, f, fmt=plistlib.FMT_BINARY)
-          print("Wrote NSSupportsLiveActivities=True, framework Info.plist, and appex Info.plist")
-          """))' "$APP"
-
-          # Ad-hoc sign newly bundled binaries after plist write
-          ldid -S "$APP/Frameworks/LiveActivityBridge.framework/LiveActivityBridge"
-          ldid -S "$APP/PlugIns/BatchProgressWidget.appex/BatchProgressWidget"
+          python3 -c 'import plistlib, sys; p=sys.argv[1]; d=plistlib.load(open(p,"rb")); d["NSSupportsLiveActivities"]=True; plistlib.dump(d,open(p,"wb"),fmt=plistlib.FMT_BINARY); print("Set NSSupportsLiveActivities=True")' "$APP/Info.plist"
 
           # Repack IPA
           rm -f "$OUT"
           (cd /tmp/ipa_stage && zip -qry -6 "$OUT" Payload)
           ls -lh "$OUT"
 
-          # Verify IPA contents and linkages
+          # Verify IPA contents, linkages, and Xcode DT* plist metadata
           unzip -tqq "$OUT"
           for item in \
             "Payload/Instagram.app/Frameworks/InstaPrev.dylib" \
@@ -237,6 +154,7 @@ jobs:
           unzip -q "$OUT" \
             Payload/Instagram.app/Instagram \
             Payload/Instagram.app/Info.plist \
+            Payload/Instagram.app/Frameworks/LiveActivityBridge.framework/Info.plist \
             Payload/Instagram.app/PlugIns/BatchProgressWidget.appex/BatchProgressWidget \
             Payload/Instagram.app/PlugIns/BatchProgressWidget.appex/Info.plist \
             -d /tmp/chk
@@ -246,16 +164,21 @@ jobs:
             otool -L /tmp/chk/Payload/Instagram.app/Instagram | grep "@rpath/$lib" || { echo "::error::Instagram main binary does not load $lib"; exit 1; }
           done
           otool -L /tmp/chk/Payload/Instagram.app/PlugIns/BatchProgressWidget.appex/BatchProgressWidget | grep -F "@rpath/LiveActivityBridge.framework/LiveActivityBridge"
+
           python3 -c 'import textwrap; exec(textwrap.dedent("""
           import plistlib
           main_info = plistlib.load(open("/tmp/chk/Payload/Instagram.app/Info.plist", "rb"))
+          fw_info = plistlib.load(open("/tmp/chk/Payload/Instagram.app/Frameworks/LiveActivityBridge.framework/Info.plist", "rb"))
           ext_info = plistlib.load(open("/tmp/chk/Payload/Instagram.app/PlugIns/BatchProgressWidget.appex/Info.plist", "rb"))
           assert main_info.get("NSSupportsLiveActivities") is True, "NSSupportsLiveActivities not True"
           assert ext_info["CFBundleIdentifier"] == main_info["CFBundleIdentifier"] + ".BatchProgressWidget"
           assert ext_info["CFBundleVersion"] == main_info["CFBundleVersion"]
           assert ext_info["CFBundleShortVersionString"] == main_info["CFBundleShortVersionString"]
           assert ext_info["NSExtension"]["NSExtensionPointIdentifier"] == "com.apple.widgetkit-extension"
-          print("All Info.plist assertions passed!")
+          for name, p in [("LiveActivityBridge", fw_info), ("BatchProgressWidget", ext_info)]:
+              for k in ("DTPlatformName", "DTSDKName", "DTXcode", "DTPlatformVersion"):
+                  assert k in p and p[k], f"{name} missing {k}"
+          print("All Info.plist + Xcode DT* metadata assertions passed!")
           """))'
 
       - name: Upload outputs to private grok-export release
